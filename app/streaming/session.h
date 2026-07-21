@@ -72,6 +72,13 @@ public:
             {SCM_AV1_MAIN10, VIDEO_FORMAT_AV1_MAIN10},
             {SCM_AV1_HIGH8_444, VIDEO_FORMAT_AV1_HIGH8_444},
             {SCM_AV1_HIGH10_444, VIDEO_FORMAT_AV1_HIGH10_444},
+#ifdef HAVE_PYROWAVE
+            {SCM_PYROWAVE, VIDEO_FORMAT_PYROWAVE},
+#endif
+#ifdef HAVE_PYROWAVE_METAL
+            {SCM_PYROWAVE_METAL, VIDEO_FORMAT_PYROWAVE_METAL},
+            {SCM_PYROWAVE_METAL_444, VIDEO_FORMAT_PYROWAVE_METAL_444},
+#endif
         };
 
         for (QMap<int, int>::const_iterator it = mapping.cbegin(); it != mapping.cend(); ++it) {

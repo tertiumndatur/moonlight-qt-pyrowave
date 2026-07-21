@@ -163,6 +163,13 @@ macx {
 
     LIBS += -lobjc -framework VideoToolbox -framework AVFoundation -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework AppKit -framework Metal -framework QuartzCore
     CONFIG += ffmpeg
+
+    contains(CONFIG, pyrowave_metal) {
+        DEFINES += HAVE_PYROWAVE_METAL
+    }
+    contains(CONFIG, pyrowave) {
+        DEFINES += HAVE_PYROWAVE
+    }
 }
 
 SOURCES += \
@@ -205,6 +212,22 @@ SOURCES += \
     streaming/video/overlaymanager.cpp \
     backend/systemproperties.cpp \
     wm.cpp
+
+macx {
+    contains(CONFIG, pyrowave)|contains(CONFIG, pyrowave_metal) {
+        SOURCES += streaming/video/pyrowave_stats.cpp streaming/video/pyrowave_bitstream.cpp
+        HEADERS += streaming/video/pyrowave_stats.h streaming/video/pyrowave_bitstream.h
+    }
+
+    contains(CONFIG, pyrowave_metal) {
+        SOURCES += streaming/video/pyrowave_metal.cpp
+        HEADERS += streaming/video/pyrowave_metal.h streaming/video/pyrowave_metal_api.h
+    }
+    contains(CONFIG, pyrowave) {
+        SOURCES += streaming/video/pyrowave.cpp
+        HEADERS += streaming/video/pyrowave.h streaming/video/pyrowave_api.h
+    }
+}
 
 HEADERS += \
     SDL_compat.h \

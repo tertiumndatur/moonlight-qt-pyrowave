@@ -1,0 +1,26 @@
+diff --git a/util/timer.cpp b/util/timer.cpp
+index a1408352..31c7c498 100644
+--- a/util/timer.cpp
++++ b/util/timer.cpp
+@@ -138,6 +138,21 @@ void sleep_until_nsecs(int64_t timepoint)
+ 		_mm_pause();
+ #endif
+ 	}
++#elif defined(__APPLE__)
++	// macOS has clock_gettime(), but not clock_nanosleep() or TIMER_ABSTIME.
++	// Sleep relative to the monotonic deadline and retry when interrupted.
++	for (;;)
++	{
++		int64_t remaining = timepoint - get_current_time_nsecs();
++		if (remaining <= 0)
++			break;
++
++		struct timespec ts = {};
++		ts.tv_sec = remaining / 1000000000ll;
++		ts.tv_nsec = remaining % 1000000000ll;
++		if (nanosleep(&ts, nullptr) == 0 || errno != EINTR)
++			break;
++	}
+ #else
+ 	constexpr auto timebase = CLOCK_MONOTONIC;
+ 	struct timespec ts = {};

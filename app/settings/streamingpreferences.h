@@ -18,6 +18,24 @@ public:
 
     void reload();
 
+    bool isPyrowaveBuilt() const
+    {
+#ifdef HAVE_PYROWAVE
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    bool isPyrowaveMetalBuilt() const
+    {
+#ifdef HAVE_PYROWAVE_METAL
+        return true;
+#else
+        return false;
+#endif
+    }
+
     enum AudioConfig
     {
         AC_STEREO,
@@ -32,7 +50,9 @@ public:
         VCC_FORCE_H264,
         VCC_FORCE_HEVC,
         VCC_FORCE_HEVC_HDR_DEPRECATED, // Kept for backwards compatibility
-        VCC_FORCE_AV1
+        VCC_FORCE_AV1,
+        VCC_FORCE_PYROWAVE,
+        VCC_FORCE_PYROWAVE_METAL
     };
     Q_ENUM(VideoCodecConfig)
 
@@ -120,6 +140,8 @@ public:
     Q_ENUM(CaptureSysKeysMode);
 
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
+    Q_PROPERTY(bool pyrowaveBuilt READ isPyrowaveBuilt CONSTANT)
+    Q_PROPERTY(bool pyrowaveMetalBuilt READ isPyrowaveMetalBuilt CONSTANT)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
@@ -246,4 +268,3 @@ private:
 
     QQmlEngine* m_QmlEngine;
 };
-

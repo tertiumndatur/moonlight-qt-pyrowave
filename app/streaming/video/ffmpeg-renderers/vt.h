@@ -2,6 +2,8 @@
 
 #include "renderer.h"
 
+#include <cstdint>
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 class VTBaseRenderer : public IFFmpegRenderer {
@@ -27,6 +29,9 @@ class VTMetalRendererFactory {
 public:
     static
     IFFmpegRenderer* createRenderer(bool hwAccel);
+
+    static
+    bool attachFrameReadyEvent(AVFrame* frame, void* sharedEvent, std::uint64_t value);
 };
 
 class VTRendererFactory {

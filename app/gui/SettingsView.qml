@@ -1610,6 +1610,15 @@ Flickable {
                 AutoResizingComboBox {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
+                        // Keep the upstream build usable when neither optional
+                        // PyroWave backend was compiled in.
+                        if (!StreamingPreferences.pyrowaveMetalBuilt) {
+                            codecListModel.remove(5)
+                        }
+                        if (!StreamingPreferences.pyrowaveBuilt) {
+                            codecListModel.remove(4)
+                        }
+
                         var saved_vcc = StreamingPreferences.videoCodecConfig
 
                         // Default to Automatic (relevant if HDR is enabled,
@@ -1646,6 +1655,14 @@ Flickable {
                         ListElement {
                             text: qsTr("AV1")
                             val: StreamingPreferences.VCC_FORCE_AV1
+                        }
+                        ListElement {
+                            text: qsTr("PyroWave (experimental)")
+                            val: StreamingPreferences.VCC_FORCE_PYROWAVE
+                        }
+                        ListElement {
+                            text: qsTr("PyroWave Metal v2 (experimental)")
+                            val: StreamingPreferences.VCC_FORCE_PYROWAVE_METAL
                         }
                     }
                     // ::onActivated must be used, as it only listens for when the index is changed by a human

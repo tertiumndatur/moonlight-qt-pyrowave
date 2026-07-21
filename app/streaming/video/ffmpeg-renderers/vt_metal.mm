@@ -43,6 +43,35 @@ struct Vertex
 
 #define MAX_VIDEO_PLANES 3
 
+namespace {
+
+constexpr std::uint64_t PyroWaveReadyEventMagic = 0x5059524F4D544C33ull;
+
+struct FrameReadyEvent {
+    std::uint64_t magic;
+    id<MTLSharedEvent> event;
+    std::uint64_t value;
+};
+
+void releaseFrameReadyEvent(void* opaque, std::uint8_t*)
+{
+    auto dependency = static_cast<FrameReadyEvent*>(opaque);
+    [dependency->event release];
+    delete dependency;
+}
+
+FrameReadyEvent* getFrameReadyEvent(AVFrame* frame)
+{
+    if (!frame->opaque_ref || frame->opaque_ref->size < static_cast<int>(sizeof(FrameReadyEvent))) {
+        return nullptr;
+    }
+
+    auto dependency = reinterpret_cast<FrameReadyEvent*>(frame->opaque_ref->data);
+    return dependency->magic == PyroWaveReadyEventMagic ? dependency : nullptr;
+}
+
+} // namespace
+
 class VTMetalRenderer;
 
 @interface DisplayLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
@@ -87,6 +116,16 @@ public:
         // Stop the display link and free associated state
         stopDisplayLink();
         av_frame_free(&m_LatestUnrenderedFrame);
+
+        // Rendering is asynchronous. Drain only during teardown so resources
+        // below cannot be released while an outstanding command still uses
+        // them. Normal frame submission never waits on the CPU.
+        if (m_CommandQueue != nullptr) {
+            auto drainBuffer = [m_CommandQueue commandBuffer];
+            [drainBuffer commit];
+            [drainBuffer waitUntilCompleted];
+        }
+
         SDL_DestroyCond(m_FrameReady);
         SDL_DestroyMutex(m_FrameLock);
 
@@ -358,7 +397,13 @@ public:
         if (!m_SwMappingTextures[planeIndex]) {
             MTLPixelFormat metalFormat;
 
-            switch (formatDesc->comp[planeIndex].step) {
+            // NV12 chroma is an interleaved RG8 plane. Treating it as R16
+            // discards the second component in ps_draw_biplanar and produces
+            // invalid colour (or black output on some GPUs).
+            if (frame->format == AV_PIX_FMT_NV12 && planeIndex == 1) {
+                metalFormat = MTLPixelFormatRG8Unorm;
+            }
+            else switch (formatDesc->comp[planeIndex].step) {
             case 1:
                 metalFormat = MTLPixelFormatR8Unorm;
                 break;
@@ -493,19 +538,29 @@ public:
         renderPassDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         renderPassDescriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
         auto commandBuffer = [m_CommandQueue commandBuffer];
+        if (auto dependency = getFrameReadyEvent(frame)) {
+            // Keep synchronization entirely on the GPU. The renderer queue can
+            // be committed immediately and begins sampling the IOSurface only
+            // after PyrowaveKit's decode queue has finished writing NV12.
+            [commandBuffer encodeWaitForEvent:dependency->event value:dependency->value];
+        }
         auto renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
 
         // Bind textures and buffers then draw the video region
         [renderEncoder setRenderPipelineState:m_VideoPipelineState];
         if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+            auto renderedPixelBuffer = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
+            CVPixelBufferRetain(renderedPixelBuffer);
             for (size_t i = 0; i < planes; i++) {
                 [renderEncoder setFragmentTexture:CVMetalTextureGetTexture(cvMetalTextures[i]) atIndex:i];
             }
             [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-                // Free textures after completion of rendering per CVMetalTextureCache requirements
+                // Keep both the texture wrappers and their IOSurface-backed
+                // pixel buffer alive until the asynchronous render completes.
                 for (size_t i = 0; i < planes; i++) {
                     CFRelease(cvMetalTextures[i]);
                 }
+                CVPixelBufferRelease(renderedPixelBuffer);
             }];
         }
         else {
@@ -567,9 +622,6 @@ public:
         // Flip to the newly rendered buffer
         [commandBuffer presentDrawable:drawable];
         [commandBuffer commit];
-
-        // Wait for the command buffer to complete and free our CVMetalTextureCache references
-        [commandBuffer waitUntilCompleted];
     }}
 
     // Caller frees frame after we return
@@ -863,6 +915,38 @@ public:
         return RENDERER_ATTRIBUTE_HDR_SUPPORT;
     }
 
+    AVPixelFormat getFrameSwPixelFormat(const AVFrame* frame) override
+    {
+        // FFmpeg's VideoToolbox decoder normally supplies hw_frames_ctx, which
+        // identifies the IOSurface's software format. Native PyrowaveKit frames
+        // are already CVPixelBuffers, so infer that format directly when no
+        // FFmpeg hardware-frames context exists. Without this, the CSC setup
+        // treats AV_PIX_FMT_VIDEOTOOLBOX as a zero-bit planar format and the
+        // fragment shader renders a black frame despite valid NV12 textures.
+        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX &&
+                frame->hw_frames_ctx == nullptr && frame->data[3] != nullptr) {
+            auto pixelBuffer = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
+            switch (CVPixelBufferGetPixelFormatType(pixelBuffer)) {
+            case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+            case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+                return AV_PIX_FMT_NV12;
+
+            case kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange:
+            case kCVPixelFormatType_444YpCbCr8BiPlanarFullRange:
+                return AV_PIX_FMT_NV24;
+
+            case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+            case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+                return AV_PIX_FMT_P010;
+
+            default:
+                break;
+            }
+        }
+
+        return VTBaseRenderer::getFrameSwPixelFormat(frame);
+    }
+
     bool isPixelFormatSupported(int videoFormat, AVPixelFormat pixelFormat) override
     {
         if (m_HwAccel) {
@@ -981,4 +1065,30 @@ private:
 
 IFFmpegRenderer* VTMetalRendererFactory::createRenderer(bool hwAccel) {
     return new VTMetalRenderer(hwAccel);
+}
+
+bool VTMetalRendererFactory::attachFrameReadyEvent(AVFrame* frame, void* sharedEvent, std::uint64_t value)
+{
+    if (!frame || !sharedEvent || frame->opaque_ref) {
+        return false;
+    }
+
+    auto event = static_cast<id<MTLSharedEvent>>(sharedEvent);
+    auto dependency = new FrameReadyEvent {
+        PyroWaveReadyEventMagic,
+        [event retain],
+        value,
+    };
+    frame->opaque_ref = av_buffer_create(
+        reinterpret_cast<std::uint8_t*>(dependency),
+        sizeof(*dependency),
+        releaseFrameReadyEvent,
+        dependency,
+        AV_BUFFER_FLAG_READONLY);
+    if (!frame->opaque_ref) {
+        [dependency->event release];
+        delete dependency;
+        return false;
+    }
+    return true;
 }

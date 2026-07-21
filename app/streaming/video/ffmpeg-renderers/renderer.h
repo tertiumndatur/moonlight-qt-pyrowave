@@ -337,7 +337,7 @@ public:
         }
     }
 
-    AVPixelFormat getFrameSwPixelFormat(const AVFrame* frame) {
+    virtual AVPixelFormat getFrameSwPixelFormat(const AVFrame* frame) {
         // For hwaccel formats, we want to get the real underlying format
         if (frame->hw_frames_ctx) {
             return ((AVHWFramesContext*)frame->hw_frames_ctx->data)->sw_format;

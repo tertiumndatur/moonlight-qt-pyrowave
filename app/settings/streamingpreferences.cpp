@@ -156,8 +156,24 @@ void StreamingPreferences::reload()
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
-    videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
-                                                  static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
+    const int storedVideoCodecConfig = settings.value(
+        SER_VIDEOCFG,
+        static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt();
+    // Migrate the two removed experimental compression modes to their raw
+    // PyroWave equivalents. They were appended as enum values 7 and 8.
+    if (storedVideoCodecConfig == 7) {
+        videoCodecConfig = VCC_FORCE_PYROWAVE;
+    }
+    else if (storedVideoCodecConfig == 8) {
+        videoCodecConfig = VCC_FORCE_PYROWAVE_METAL;
+    }
+    else if (storedVideoCodecConfig >= VCC_AUTO &&
+             storedVideoCodecConfig <= VCC_FORCE_PYROWAVE_METAL) {
+        videoCodecConfig = static_cast<VideoCodecConfig>(storedVideoCodecConfig);
+    }
+    else {
+        videoCodecConfig = VCC_AUTO;
+    }
     videoDecoderSelection = static_cast<VideoDecoderSelection>(settings.value(SER_VIDEODEC,
                                                   static_cast<int>(VideoDecoderSelection::VDS_AUTO)).toInt());
     rendererSelection = static_cast<RendererSelection>(settings.value(SER_RENDERER,

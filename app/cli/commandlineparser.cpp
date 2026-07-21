@@ -310,6 +310,12 @@ StreamCommandLineParser::StreamCommandLineParser()
         {"H.264", StreamingPreferences::VCC_FORCE_H264},
         {"HEVC",  StreamingPreferences::VCC_FORCE_HEVC},
         {"AV1", StreamingPreferences::VCC_FORCE_AV1},
+#ifdef HAVE_PYROWAVE
+        {"PyroWave", StreamingPreferences::VCC_FORCE_PYROWAVE},
+#endif
+#ifdef HAVE_PYROWAVE_METAL
+        {"PyroWave Metal v2", StreamingPreferences::VCC_FORCE_PYROWAVE_METAL},
+#endif
     };
     m_VideoDecoderMap = {
         {"auto",     StreamingPreferences::VDS_AUTO},
