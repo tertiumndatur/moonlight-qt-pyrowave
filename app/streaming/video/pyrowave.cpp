@@ -49,15 +49,35 @@ QStringList libraryCandidates()
     }
 
     const QDir executableDir(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
     paths.append(executableDir.absoluteFilePath("../Frameworks/libpyrowave-shared.0.4.0.dylib"));
     paths.append(executableDir.absoluteFilePath("../Frameworks/libpyrowave-shared.0.dylib"));
     paths.append(executableDir.absoluteFilePath("libpyrowave-shared.0.4.0.dylib"));
     paths.append(QStringLiteral("/opt/homebrew/lib/libpyrowave-shared.0.4.0.dylib"));
     paths.append(QStringLiteral("/usr/local/lib/libpyrowave-shared.0.4.0.dylib"));
+#elif defined(Q_OS_LINUX)
+    paths.append(executableDir.absoluteFilePath("libpyrowave-shared.so.0.4.0"));
+    paths.append(executableDir.absoluteFilePath("libpyrowave-shared.so.0"));
+    paths.append(executableDir.absoluteFilePath("libpyrowave-shared.so"));
+    paths.append(executableDir.absoluteFilePath("../lib/libpyrowave-shared.so.0.4.0"));
+    paths.append(executableDir.absoluteFilePath("../lib/libpyrowave-shared.so.0"));
+    paths.append(QStringLiteral("/usr/local/lib/libpyrowave-shared.so.0.4.0"));
+    paths.append(QStringLiteral("/usr/local/lib/libpyrowave-shared.so.0"));
+    paths.append(QStringLiteral("/usr/lib/libpyrowave-shared.so.0.4.0"));
+    paths.append(QStringLiteral("/usr/lib/libpyrowave-shared.so.0"));
+    paths.append(QStringLiteral("/usr/lib64/libpyrowave-shared.so.0"));
+    paths.append(QStringLiteral("/usr/lib/x86_64-linux-gnu/libpyrowave-shared.so.0"));
+    paths.append(QStringLiteral("/usr/lib/aarch64-linux-gnu/libpyrowave-shared.so.0"));
+
+    // Let the dynamic loader search LD_LIBRARY_PATH and its configured cache.
+    paths.append(QStringLiteral("pyrowave-shared"));
+    paths.append(QStringLiteral("libpyrowave-shared.so.0"));
+#endif
 
     return paths;
 }
 
+#ifdef Q_OS_MACOS
 QStringList moltenVkCandidates()
 {
     QStringList paths;
@@ -73,6 +93,16 @@ QStringList moltenVkCandidates()
     paths.append(QStringLiteral("/usr/local/opt/molten-vk/lib/libMoltenVK.dylib"));
 
     return paths;
+}
+#endif
+
+const char* pyrowaveDecoderName()
+{
+#ifdef Q_OS_MACOS
+    return "PyroWave Vulkan/MoltenVK";
+#else
+    return "PyroWave Vulkan";
+#endif
 }
 
 IFFmpegRenderer* createPyroWaveRenderer()
@@ -98,7 +128,7 @@ PyroWaveVideoDecoder::PyroWaveVideoDecoder(bool testOnly)
       m_Width(0),
       m_Height(0),
       m_TestOnly(testOnly),
-      m_Stats("PyroWave Vulkan/MoltenVK")
+      m_Stats(pyrowaveDecoderName())
 {
 }
 
@@ -109,6 +139,7 @@ PyroWaveVideoDecoder::~PyroWaveVideoDecoder()
 
 bool PyroWaveVideoDecoder::initializeVulkanLoader()
 {
+#ifdef Q_OS_MACOS
     if (!qEnvironmentVariable("GRANITE_VULKAN_LIBRARY").isEmpty()) {
         return true;
     }
@@ -126,12 +157,26 @@ bool PyroWaveVideoDecoder::initializeVulkanLoader()
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Unable to locate MoltenVK. Set GRANITE_VULKAN_LIBRARY to libMoltenVK.dylib");
     return false;
+#else
+    const QString overridePath = qEnvironmentVariable("GRANITE_VULKAN_LIBRARY");
+    if (overridePath.isEmpty()) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Using the native system Vulkan loader for PyroWave");
+    }
+    else {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Using the Vulkan loader selected by GRANITE_VULKAN_LIBRARY: %s",
+                    qPrintable(overridePath));
+    }
+    return true;
+#endif
 }
 
 bool PyroWaveVideoDecoder::loadLibrary()
 {
     for (const QString& path : libraryCandidates()) {
-        if (!QFileInfo(path).isFile()) {
+        const QFileInfo candidate(path);
+        if (candidate.isAbsolute() && !candidate.isFile()) {
             continue;
         }
 
@@ -150,7 +195,7 @@ bool PyroWaveVideoDecoder::loadLibrary()
     }
 
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Unable to locate libpyrowave. Set MOONLIGHT_PYROWAVE_LIBRARY to the dylib path");
+                 "Unable to locate libpyrowave. Set MOONLIGHT_PYROWAVE_LIBRARY to the shared library path");
     return false;
 }
 
@@ -174,7 +219,7 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
         return false;
     }
 
-    m_Stats = PyroWaveStats("PyroWave Vulkan/MoltenVK");
+    m_Stats = PyroWaveStats(pyrowaveDecoderName());
 
     if ((params->width & 1) || (params->height & 1)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -392,7 +437,7 @@ int PyroWaveVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     AVFrame* displayFrame = av_frame_clone(m_Frame);
     if (!displayFrame) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Unable to retain PyroWave frame for Metal presentation");
+                     "Unable to retain PyroWave frame for presentation");
         return DR_NEED_IDR;
     }
 
@@ -406,7 +451,7 @@ int PyroWaveVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
 void PyroWaveVideoDecoder::renderFrameOnMainThread()
 {
-    // SDL's Metal renderer is safe on Moonlight's video decoder thread.
+    // The selected renderer accepts frames on Moonlight's decoder thread.
 }
 
 void PyroWaveVideoDecoder::setHdrMode(bool)

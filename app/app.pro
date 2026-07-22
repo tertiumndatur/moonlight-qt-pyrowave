@@ -167,9 +167,12 @@ macx {
     contains(CONFIG, pyrowave_metal) {
         DEFINES += HAVE_PYROWAVE_METAL
     }
-    contains(CONFIG, pyrowave) {
-        DEFINES += HAVE_PYROWAVE
-    }
+}
+
+# The upstream PyroWave decoder uses Vulkan directly. It is available on
+# macOS through MoltenVK and on Linux through the native Vulkan loader.
+contains(CONFIG, pyrowave) {
+    DEFINES += HAVE_PYROWAVE
 }
 
 SOURCES += \
@@ -213,8 +216,16 @@ SOURCES += \
     backend/systemproperties.cpp \
     wm.cpp
 
+contains(CONFIG, pyrowave) {
+    SOURCES += streaming/video/pyrowave_stats.cpp streaming/video/pyrowave_bitstream.cpp
+    HEADERS += streaming/video/pyrowave_stats.h streaming/video/pyrowave_bitstream.h
+    SOURCES += streaming/video/pyrowave.cpp
+    HEADERS += streaming/video/pyrowave.h streaming/video/pyrowave_api.h
+}
+
 macx {
-    contains(CONFIG, pyrowave)|contains(CONFIG, pyrowave_metal) {
+    # A dual macOS build already gets these shared sources from CONFIG+=pyrowave.
+    contains(CONFIG, pyrowave_metal):!contains(CONFIG, pyrowave) {
         SOURCES += streaming/video/pyrowave_stats.cpp streaming/video/pyrowave_bitstream.cpp
         HEADERS += streaming/video/pyrowave_stats.h streaming/video/pyrowave_bitstream.h
     }
@@ -222,10 +233,6 @@ macx {
     contains(CONFIG, pyrowave_metal) {
         SOURCES += streaming/video/pyrowave_metal.cpp
         HEADERS += streaming/video/pyrowave_metal.h streaming/video/pyrowave_metal_api.h
-    }
-    contains(CONFIG, pyrowave) {
-        SOURCES += streaming/video/pyrowave.cpp
-        HEADERS += streaming/video/pyrowave.h streaming/video/pyrowave_api.h
     }
 }
 
