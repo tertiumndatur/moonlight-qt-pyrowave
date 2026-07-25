@@ -275,7 +275,14 @@ public:
 
         switch (colorspace) {
         case COLORSPACE_REC_709:
-            m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
+            // PyroWave converts an SDR game framebuffer to YUV with BT.709
+            // coefficients, but preserves the framebuffer's sRGB transfer
+            // function. Avoid interpreting those values as Rec.709, which
+            // raises shadows when Core Animation converts them to the display.
+            m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(
+                frame->color_trc == AVCOL_TRC_IEC61966_2_1 ?
+                    kCGColorSpaceSRGB :
+                    kCGColorSpaceITUR_709);
             m_MetalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
             break;
         case COLORSPACE_REC_2020:

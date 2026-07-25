@@ -374,7 +374,9 @@ int PyroWaveMetalVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     frame->height = m_Height;
     frame->colorspace = AVCOL_SPC_BT709;
     frame->color_primaries = AVCOL_PRI_BT709;
-    frame->color_trc = AVCOL_TRC_BT709;
+    // PyroWave applies the BT.709 YUV matrix directly to an SDR game
+    // framebuffer, whose transfer function remains sRGB.
+    frame->color_trc = AVCOL_TRC_IEC61966_2_1;
     frame->color_range = AVCOL_RANGE_JPEG;
     frame->pts = du->rtpTimestamp;
     frame->data[3] = reinterpret_cast<std::uint8_t*>(pixelBuffer);
