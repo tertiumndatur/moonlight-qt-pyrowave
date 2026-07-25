@@ -5,6 +5,7 @@
 #include "pyrowave_stats.h"
 
 #include <QLibrary>
+#include <QMutex>
 
 struct AVFrame;
 class IFFmpegRenderer;
@@ -39,8 +40,13 @@ private:
     pyrowave_decoder m_Decoder;
     IFFmpegRenderer* m_Renderer;
     AVFrame* m_Frame;
+    AVFrame* m_PendingFrame;
+    std::uint64_t m_PendingDecodeTimeUs;
+    QMutex m_PendingFrameMutex;
+    QMutex m_StatsMutex;
     int m_Width;
     int m_Height;
+    bool m_RenderOnMainThread;
     bool m_TestOnly;
     PyroWaveStats m_Stats;
 };

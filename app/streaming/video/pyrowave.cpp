@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMutexLocker>
 #include <QStringList>
 
 #include <vector>
@@ -125,8 +126,11 @@ PyroWaveVideoDecoder::PyroWaveVideoDecoder(bool testOnly)
       m_Decoder(nullptr),
       m_Renderer(nullptr),
       m_Frame(nullptr),
+      m_PendingFrame(nullptr),
+      m_PendingDecodeTimeUs(0),
       m_Width(0),
       m_Height(0),
+      m_RenderOnMainThread(false),
       m_TestOnly(testOnly),
       m_Stats(pyrowaveDecoderName())
 {
@@ -294,6 +298,7 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Unable to initialize renderer for PyroWave");
         return false;
     }
+    m_RenderOnMainThread = !m_TestOnly && !m_Renderer->isRenderThreadSupported();
 
     if (!m_TestOnly) {
         Session::get()->getOverlayManager().setOverlayRenderer(m_Renderer);
@@ -314,6 +319,12 @@ void PyroWaveVideoDecoder::reset()
 
     delete m_Renderer;
     m_Renderer = nullptr;
+
+    {
+        QMutexLocker locker(&m_PendingFrameMutex);
+        av_frame_free(&m_PendingFrame);
+        m_PendingDecodeTimeUs = 0;
+    }
 
     av_frame_free(&m_Frame);
 
@@ -373,7 +384,10 @@ int PyroWaveVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         return DR_NEED_IDR;
     }
 
-    m_Stats.beginFrame(du);
+    {
+        QMutexLocker locker(&m_StatsMutex);
+        m_Stats.beginFrame(du);
+    }
     const std::uint64_t decodeStartUs = LiGetMicroseconds();
 
     m_Api.decoderClear(m_Decoder);
@@ -441,17 +455,68 @@ int PyroWaveVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         return DR_NEED_IDR;
     }
 
-    const std::uint64_t renderStartUs = LiGetMicroseconds();
-    m_Renderer->renderFrame(displayFrame);
-    const std::uint64_t renderEndUs = LiGetMicroseconds();
-    av_frame_free(&displayFrame);
-    m_Stats.completeFrame(renderStartUs - decodeStartUs, renderEndUs - renderStartUs);
+    if (!m_RenderOnMainThread) {
+        const std::uint64_t renderStartUs = LiGetMicroseconds();
+        m_Renderer->renderFrame(displayFrame);
+        const std::uint64_t renderEndUs = LiGetMicroseconds();
+        av_frame_free(&displayFrame);
+
+        QMutexLocker locker(&m_StatsMutex);
+        m_Stats.completeFrame(renderStartUs - decodeStartUs, renderEndUs - renderStartUs);
+        return DR_OK;
+    }
+
+    {
+        QMutexLocker locker(&m_PendingFrameMutex);
+        av_frame_free(&m_PendingFrame);
+        m_PendingFrame = displayFrame;
+        m_PendingDecodeTimeUs = LiGetMicroseconds() - decodeStartUs;
+    }
+
+    // SDL's OpenGL renderer (used by Gamescope) may only be accessed from the
+    // main thread. Queue a presentation event instead of calling into SDL from
+    // Moonlight's decoder thread.
+    SDL_Event event {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_FRAME_READY;
+    if (SDL_PushEvent(&event) < 0) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Unable to queue PyroWave frame for presentation: %s",
+                     SDL_GetError());
+        return DR_NEED_IDR;
+    }
+
     return DR_OK;
 }
 
 void PyroWaveVideoDecoder::renderFrameOnMainThread()
 {
-    // The selected renderer accepts frames on Moonlight's decoder thread.
+    if (!m_RenderOnMainThread) {
+        return;
+    }
+
+    AVFrame* displayFrame = nullptr;
+    std::uint64_t decodeTimeUs = 0;
+    {
+        QMutexLocker locker(&m_PendingFrameMutex);
+        displayFrame = m_PendingFrame;
+        m_PendingFrame = nullptr;
+        decodeTimeUs = m_PendingDecodeTimeUs;
+        m_PendingDecodeTimeUs = 0;
+    }
+
+    if (!displayFrame || !m_Renderer) {
+        av_frame_free(&displayFrame);
+        return;
+    }
+
+    const std::uint64_t renderStartUs = LiGetMicroseconds();
+    m_Renderer->renderFrame(displayFrame);
+    const std::uint64_t renderEndUs = LiGetMicroseconds();
+    av_frame_free(&displayFrame);
+
+    QMutexLocker locker(&m_StatsMutex);
+    m_Stats.completeFrame(decodeTimeUs, renderEndUs - renderStartUs);
 }
 
 void PyroWaveVideoDecoder::setHdrMode(bool)
