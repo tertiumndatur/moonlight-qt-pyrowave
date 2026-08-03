@@ -29,12 +29,16 @@ public:
 private:
     bool loadLibrary();
     bool resolveApi();
-    QString lastError() const;
+    const char* resultString(PyroWaveMetal::Result result) const;
     void reset();
 
     QLibrary m_Library;
     PyroWaveMetalApi m_Api;
-    void* m_Decoder;
+    PyroWaveMetal::Device m_Device;
+    PyroWaveMetal::Decoder m_Decoder;
+    void* m_CommandQueue;
+    void* m_SharedEvent;
+    std::uint64_t m_SharedEventValue;
     IFFmpegRenderer* m_Renderer;
     int m_Width;
     int m_Height;

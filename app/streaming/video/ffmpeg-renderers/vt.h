@@ -30,8 +30,19 @@ public:
     static
     IFFmpegRenderer* createRenderer(bool hwAccel);
 
+    // Returns the renderer's id<MTLDevice> as a non-owning opaque pointer.
     static
-    bool attachFrameReadyEvent(AVFrame* frame, void* sharedEvent, std::uint64_t value);
+    void* getMetalDevice(IFFmpegRenderer* renderer);
+
+    // Retains three caller-provided id<MTLTexture> planes and an optional
+    // id<MTLSharedEvent> until the AVFrame is released. This lets native GPU
+    // decoders hand their output directly to the Metal renderer.
+    static
+    bool attachExternalTextures(AVFrame* frame,
+                                void* const planes[3],
+                                int planeCount,
+                                void* sharedEvent,
+                                std::uint64_t value);
 };
 
 class VTRendererFactory {

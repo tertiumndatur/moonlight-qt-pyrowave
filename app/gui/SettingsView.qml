@@ -1661,7 +1661,7 @@ Flickable {
                             val: StreamingPreferences.VCC_FORCE_PYROWAVE
                         }
                         ListElement {
-                            text: qsTr("PyroWave Metal v2 (experimental)")
+                            text: qsTr("PyroWave Metal (experimental)")
                             val: StreamingPreferences.VCC_FORCE_PYROWAVE_METAL
                         }
                     }

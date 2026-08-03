@@ -45,29 +45,35 @@ struct Vertex
 
 namespace {
 
-constexpr std::uint64_t PyroWaveReadyEventMagic = 0x5059524F4D544C33ull;
+constexpr std::uint64_t ExternalMetalFrameMagic = 0x5059524F4D544C34ull;
 
-struct FrameReadyEvent {
+struct ExternalMetalFrame {
     std::uint64_t magic;
     id<MTLSharedEvent> event;
     std::uint64_t value;
+    id<MTLTexture> textures[MAX_VIDEO_PLANES];
+    int planeCount;
 };
 
-void releaseFrameReadyEvent(void* opaque, std::uint8_t*)
+void releaseExternalMetalFrame(void* opaque, std::uint8_t*)
 {
-    auto dependency = static_cast<FrameReadyEvent*>(opaque);
-    [dependency->event release];
-    delete dependency;
+    auto externalFrame = static_cast<ExternalMetalFrame*>(opaque);
+    [externalFrame->event release];
+    for (int i = 0; i < externalFrame->planeCount; i++) {
+        [externalFrame->textures[i] release];
+    }
+    delete externalFrame;
 }
 
-FrameReadyEvent* getFrameReadyEvent(AVFrame* frame)
+ExternalMetalFrame* getExternalMetalFrame(AVFrame* frame)
 {
-    if (!frame->opaque_ref || frame->opaque_ref->size < static_cast<int>(sizeof(FrameReadyEvent))) {
+    if (!frame->opaque_ref ||
+            frame->opaque_ref->size < static_cast<int>(sizeof(ExternalMetalFrame))) {
         return nullptr;
     }
 
-    auto dependency = reinterpret_cast<FrameReadyEvent*>(frame->opaque_ref->data);
-    return dependency->magic == PyroWaveReadyEventMagic ? dependency : nullptr;
+    auto externalFrame = reinterpret_cast<ExternalMetalFrame*>(frame->opaque_ref->data);
+    return externalFrame->magic == ExternalMetalFrameMagic ? externalFrame : nullptr;
 }
 
 } // namespace
@@ -232,7 +238,10 @@ public:
 
     int getFramePlaneCount(AVFrame* frame)
     {
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (auto externalFrame = getExternalMetalFrame(frame)) {
+            return externalFrame->planeCount;
+        }
+        else if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             return CVPixelBufferGetPlaneCount((CVPixelBufferRef)frame->data[3]);
         }
         else {
@@ -242,7 +251,7 @@ public:
 
     int getBitnessScaleFactor(AVFrame* frame)
     {
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (getExternalMetalFrame(frame) || frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             // VideoToolbox frames never require scaling
             return 1;
         }
@@ -504,7 +513,18 @@ public:
 
     bool testRenderFrame(AVFrame *frame) override
     { @autoreleasepool {
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (auto externalFrame = getExternalMetalFrame(frame)) {
+            if (externalFrame->planeCount != 3) {
+                return false;
+            }
+            for (int i = 0; i < externalFrame->planeCount; i++) {
+                if (externalFrame->textures[i] == nil ||
+                        externalFrame->textures[i].textureType != MTLTextureType2D) {
+                    return false;
+                }
+            }
+        }
+        else if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             std::array<CVMetalTextureRef, MAX_VIDEO_PLANES> cvMetalTextures;
             size_t planes = getFramePlaneCount(frame);
             SDL_assert(planes <= MAX_VIDEO_PLANES);
@@ -531,8 +551,9 @@ public:
         std::array<CVMetalTextureRef, MAX_VIDEO_PLANES> cvMetalTextures;
         size_t planes = getFramePlaneCount(frame);
         SDL_assert(planes <= MAX_VIDEO_PLANES);
+        auto externalFrame = getExternalMetalFrame(frame);
 
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (!externalFrame && frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             if (!createTexturesFromFrame(frame, cvMetalTextures)) {
                 return;
             }
@@ -545,17 +566,23 @@ public:
         renderPassDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         renderPassDescriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
         auto commandBuffer = [m_CommandQueue commandBuffer];
-        if (auto dependency = getFrameReadyEvent(frame)) {
+        if (externalFrame) {
             // Keep synchronization entirely on the GPU. The renderer queue can
-            // be committed immediately and begins sampling the IOSurface only
-            // after PyrowaveKit's decode queue has finished writing NV12.
-            [commandBuffer encodeWaitForEvent:dependency->event value:dependency->value];
+            // be committed immediately and begins sampling the textures only
+            // after the decoder queue has finished writing all three planes.
+            [commandBuffer encodeWaitForEvent:externalFrame->event
+                                        value:externalFrame->value];
         }
         auto renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
 
         // Bind textures and buffers then draw the video region
         [renderEncoder setRenderPipelineState:m_VideoPipelineState];
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (externalFrame) {
+            for (size_t i = 0; i < planes; i++) {
+                [renderEncoder setFragmentTexture:externalFrame->textures[i] atIndex:i];
+            }
+        }
+        else if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             auto renderedPixelBuffer = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
             CVPixelBufferRetain(renderedPixelBuffer);
             for (size_t i = 0; i < planes; i++) {
@@ -714,6 +741,14 @@ public:
 
         // Use the system-default device
         return [MTLCreateSystemDefaultDevice() autorelease];
+    }
+
+    id<MTLDevice> getInitializedMetalDevice() const {
+        // Test-only renderers deliberately don't create an SDL Metal view, so
+        // m_MetalLayer is nil during decoder availability checks. The command
+        // queue is created for both test-only and normal renderers and retains
+        // the same device selected in initialize().
+        return m_CommandQueue.device;
     }
 
     virtual bool initialize(PDECODER_PARAMETERS params) override
@@ -925,8 +960,8 @@ public:
     AVPixelFormat getFrameSwPixelFormat(const AVFrame* frame) override
     {
         // FFmpeg's VideoToolbox decoder normally supplies hw_frames_ctx, which
-        // identifies the IOSurface's software format. Native PyrowaveKit frames
-        // are already CVPixelBuffers, so infer that format directly when no
+        // identifies the IOSurface's software format. External CVPixelBuffer
+        // frames may not, so infer that format directly when no
         // FFmpeg hardware-frames context exists. Without this, the CSC setup
         // treats AV_PIX_FMT_VIDEOTOOLBOX as a zero-bit planar format and the
         // fragment shader renders a black frame despite valid NV12 textures.
@@ -1074,28 +1109,54 @@ IFFmpegRenderer* VTMetalRendererFactory::createRenderer(bool hwAccel) {
     return new VTMetalRenderer(hwAccel);
 }
 
-bool VTMetalRendererFactory::attachFrameReadyEvent(AVFrame* frame, void* sharedEvent, std::uint64_t value)
+void* VTMetalRendererFactory::getMetalDevice(IFFmpegRenderer* renderer)
 {
-    if (!frame || !sharedEvent || frame->opaque_ref) {
+    if (!renderer || renderer->getRendererType() != IFFmpegRenderer::RendererType::VTMetal) {
+        return nullptr;
+    }
+
+    auto metalRenderer = static_cast<VTMetalRenderer*>(renderer);
+    return static_cast<void*>(metalRenderer->getInitializedMetalDevice());
+}
+
+bool VTMetalRendererFactory::attachExternalTextures(AVFrame* frame,
+                                                    void* const planes[3],
+                                                    int planeCount,
+                                                    void* sharedEvent,
+                                                    std::uint64_t value)
+{
+    if (!frame || !planes || !sharedEvent || planeCount != 3 || frame->opaque_ref) {
         return false;
     }
 
     auto event = static_cast<id<MTLSharedEvent>>(sharedEvent);
-    auto dependency = new FrameReadyEvent {
-        PyroWaveReadyEventMagic,
+    auto externalFrame = new ExternalMetalFrame {
+        ExternalMetalFrameMagic,
         [event retain],
         value,
+        {},
+        planeCount,
     };
+
+    for (int i = 0; i < planeCount; i++) {
+        auto texture = static_cast<id<MTLTexture>>(planes[i]);
+        if (!texture) {
+            releaseExternalMetalFrame(externalFrame, nullptr);
+            return false;
+        }
+        externalFrame->textures[i] = [texture retain];
+    }
+
     frame->opaque_ref = av_buffer_create(
-        reinterpret_cast<std::uint8_t*>(dependency),
-        sizeof(*dependency),
-        releaseFrameReadyEvent,
-        dependency,
+        reinterpret_cast<std::uint8_t*>(externalFrame),
+        sizeof(*externalFrame),
+        releaseExternalMetalFrame,
+        externalFrame,
         AV_BUFFER_FLAG_READONLY);
     if (!frame->opaque_ref) {
-        [dependency->event release];
-        delete dependency;
+        releaseExternalMetalFrame(externalFrame, nullptr);
         return false;
     }
+
     return true;
 }

@@ -7,8 +7,8 @@ Moonlight also has mobile versions for [Android](https://github.com/moonlight-st
 > [!NOTE]
 > This fork adds experimental PyroWave streaming on Apple Silicon with two
 > selectable decoders: the original Vulkan implementation through MoltenVK,
-> and an optimized native Metal implementation through
-> [PyrowaveKit-moon](https://github.com/tertiumndatur/PyrowaveKit-moon).
+> and the upstream native Metal implementation from
+> [Themaister/pyrowave](https://github.com/Themaister/pyrowave).
 > See [PYROWAVE.md](PYROWAVE.md) for the build and protocol details.
 
 You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).

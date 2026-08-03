@@ -220,7 +220,7 @@ macx {
     }
 
     contains(CONFIG, pyrowave_metal) {
-        SOURCES += streaming/video/pyrowave_metal.cpp
+        SOURCES += streaming/video/pyrowave_metal.mm
         HEADERS += streaming/video/pyrowave_metal.h streaming/video/pyrowave_metal_api.h
     }
     contains(CONFIG, pyrowave) {

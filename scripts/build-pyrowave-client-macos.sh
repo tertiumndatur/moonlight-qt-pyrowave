@@ -3,19 +3,17 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DEPS_DIR="$ROOT/.deps"
-BUILD_DIR=${BUILD_DIR:-"$ROOT/build-pyrowave-dual"}
+PYROWAVE_BACKEND=${PYROWAVE_BACKEND:-metal}
+BUILD_DIR=${BUILD_DIR:-"$ROOT/build-pyrowave-$PYROWAVE_BACKEND"}
 
 PYROWAVE_REPOSITORY=${PYROWAVE_REPOSITORY:-https://github.com/Themaister/pyrowave.git}
-PYROWAVE_COMMIT=${PYROWAVE_COMMIT:-509e4f887b585a3f97471fcc804e9de649f2c16f}
-PYROWAVE_SOURCE="$DEPS_DIR/pyrowave"
-PYROWAVE_BUILD="$PYROWAVE_SOURCE/build-macos"
-
-PYROWAVEKIT_REPOSITORY=${PYROWAVEKIT_REPOSITORY:-https://github.com/tertiumndatur/PyrowaveKit-moon.git}
-PYROWAVEKIT_COMMIT=${PYROWAVEKIT_COMMIT:-548c7f06842372aac7aa49466bce386819eb647a}
-PYROWAVEKIT_SOURCE="$DEPS_DIR/PyrowaveKit"
+PYROWAVE_COMMIT=${PYROWAVE_COMMIT:-6d7392cf37a0b9541c555e11a4320aaa5d81cfd0}
+PYROWAVE_SOURCE=${PYROWAVE_SOURCE:-"$DEPS_DIR/pyrowave-$PYROWAVE_BACKEND"}
+PYROWAVE_BUILD="$PYROWAVE_SOURCE/build-macos-$PYROWAVE_BACKEND"
 
 QT_PREFIX=${QT_PREFIX:-/opt/homebrew/opt/qt}
 MOLTENVK_PREFIX=${MOLTENVK_PREFIX:-/opt/homebrew/opt/molten-vk}
+MAKE_JOBS=${MAKE_JOBS:-8}
 
 die() {
     echo "error: $*" >&2
@@ -40,7 +38,7 @@ clone_or_update() {
     destination=$2
     revision=$3
 
-    if [ ! -d "$destination/.git" ]; then
+    if [ ! -e "$destination/.git" ]; then
         git clone "$repository" "$destination"
     fi
 
@@ -58,14 +56,21 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
     die "this build currently targets Apple Silicon macOS only"
 fi
 
-for command in git cmake make python3 swift codesign; do
+case "$PYROWAVE_BACKEND" in
+    metal|vulkan)
+        ;;
+    *)
+        die "PYROWAVE_BACKEND must be 'metal' or 'vulkan'"
+        ;;
+esac
+
+for command in git cmake make python3 codesign; do
     command -v "$command" >/dev/null 2>&1 || die "missing required command: $command"
 done
 
 QMAKE="$QT_PREFIX/bin/qmake6"
 MACDEPLOYQT="$QT_PREFIX/bin/macdeployqt"
 [ -x "$QMAKE" ] && [ -x "$MACDEPLOYQT" ] || die "Qt 6 was not found at $QT_PREFIX"
-[ -f "$MOLTENVK_PREFIX/lib/libMoltenVK.dylib" ] || die "MoltenVK was not found at $MOLTENVK_PREFIX"
 
 git -C "$ROOT" submodule update --init --recursive
 apply_patch_once \
@@ -74,17 +79,41 @@ apply_patch_once \
 
 mkdir -p "$DEPS_DIR"
 clone_or_update "$PYROWAVE_REPOSITORY" "$PYROWAVE_SOURCE" "$PYROWAVE_COMMIT"
-(cd "$PYROWAVE_SOURCE" && ./checkout_granite.sh)
-apply_patch_once "$PYROWAVE_SOURCE" "$ROOT/patches/pyrowave-macos.patch"
-apply_patch_once "$PYROWAVE_SOURCE/Granite" "$ROOT/patches/granite-macos-timer.patch"
 
-cmake -S "$PYROWAVE_SOURCE" -B "$PYROWAVE_BUILD" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DPYROWAVE_DEVEL=OFF
-cmake --build "$PYROWAVE_BUILD" --target pyrowave-shared --parallel
+if [ "$PYROWAVE_BACKEND" = metal ]; then
+    cmake -S "$PYROWAVE_SOURCE/metal" -B "$PYROWAVE_BUILD" \
+        -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$PYROWAVE_BUILD" --target pyrowave-metal --parallel
+    QMAKE_CONFIG=pyrowave_metal
+    PYROWAVE_DYLIB="$PYROWAVE_BUILD/libpyrowave-metal.0.4.0.dylib"
+else
+    [ -f "$MOLTENVK_PREFIX/lib/libMoltenVK.dylib" ] || \
+        die "MoltenVK was not found at $MOLTENVK_PREFIX"
 
-clone_or_update "$PYROWAVEKIT_REPOSITORY" "$PYROWAVEKIT_SOURCE" "$PYROWAVEKIT_COMMIT"
-swift build --package-path "$ROOT/metal-bridge" -c release --arch arm64
+    GRANITE_COMMIT=$(awk -F= '/^GRANITE_COMMIT=/{print $2; exit}' \
+        "$PYROWAVE_SOURCE/checkout_granite.sh")
+    [ -n "$GRANITE_COMMIT" ] || die "cannot determine the pinned Granite revision"
+    if [ -d "$PYROWAVE_SOURCE/Granite/.git" ] &&
+            git -C "$PYROWAVE_SOURCE/Granite" cat-file -e "$GRANITE_COMMIT^{commit}" 2>/dev/null; then
+        git -C "$PYROWAVE_SOURCE/Granite" checkout --detach "$GRANITE_COMMIT"
+    else
+        (cd "$PYROWAVE_SOURCE" && ./checkout_granite.sh)
+    fi
+    git -C "$PYROWAVE_SOURCE/Granite" submodule update --init \
+        third_party/stb/stb \
+        third_party/rapidjson
+    apply_patch_once "$PYROWAVE_SOURCE" "$ROOT/patches/pyrowave-macos.patch"
+    apply_patch_once "$PYROWAVE_SOURCE/Granite" "$ROOT/patches/granite-macos-timer.patch"
+
+    cmake -S "$PYROWAVE_SOURCE" -B "$PYROWAVE_BUILD" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DPYROWAVE_DEVEL=OFF
+    cmake --build "$PYROWAVE_BUILD" --target pyrowave-shared --parallel
+    QMAKE_CONFIG=pyrowave
+    PYROWAVE_DYLIB="$PYROWAVE_BUILD/libpyrowave-shared.0.4.0.dylib"
+fi
+
+[ -f "$PYROWAVE_DYLIB" ] || die "PyroWave library was not produced: $PYROWAVE_DYLIB"
 
 if [ ! -d "$ROOT/libs/mac" ]; then
     (cd "$ROOT" && python3 setup-deps.py)
@@ -93,25 +122,30 @@ fi
 mkdir -p "$BUILD_DIR"
 (cd "$BUILD_DIR" && "$QMAKE" "$ROOT/moonlight-qt.pro" \
     QMAKE_APPLE_DEVICE_ARCHS=arm64 \
-    "CONFIG+=pyrowave" \
-    "CONFIG+=pyrowave_metal")
-(cd "$BUILD_DIR" && make release)
+    "CONFIG+=$QMAKE_CONFIG")
+(cd "$BUILD_DIR" && make release -j"$MAKE_JOBS")
 
 APP="$BUILD_DIR/app/Moonlight.app"
-BRIDGE_BUILD="$ROOT/metal-bridge/.build/arm64-apple-macosx/release"
 [ -d "$APP" ] || die "Moonlight.app was not produced"
-[ -f "$BRIDGE_BUILD/libPyrowaveMetalBridge.dylib" ] || die "Metal bridge was not produced"
-[ -d "$BRIDGE_BUILD/PyrowaveKit_PyrowaveKit.bundle" ] || die "PyrowaveKit resource bundle was not produced"
 
 "$MACDEPLOYQT" "$APP" -qmldir="$ROOT/app/gui" -verbose=1 -no-codesign
-mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-cp "$PYROWAVE_BUILD/libpyrowave-shared.0.4.0.dylib" "$APP/Contents/Frameworks/"
-cp "$MOLTENVK_PREFIX/lib/libMoltenVK.dylib" "$APP/Contents/Frameworks/"
-cp "$BRIDGE_BUILD/libPyrowaveMetalBridge.dylib" "$APP/Contents/Frameworks/"
+mkdir -p "$APP/Contents/Frameworks"
+
+# Keep repeated builds backend-pure even when the output directory was used by
+# an older dual-decoder build of this fork.
+rm -f \
+    "$APP/Contents/Frameworks/libpyrowave-metal.0.4.0.dylib" \
+    "$APP/Contents/Frameworks/libpyrowave-shared.0.4.0.dylib" \
+    "$APP/Contents/Frameworks/libPyrowaveMetalBridge.dylib" \
+    "$APP/Contents/Frameworks/libMoltenVK.dylib"
 rm -rf "$APP/Contents/Resources/PyrowaveKit_PyrowaveKit.bundle"
-cp -R "$BRIDGE_BUILD/PyrowaveKit_PyrowaveKit.bundle" "$APP/Contents/Resources/"
+
+cp "$PYROWAVE_DYLIB" "$APP/Contents/Frameworks/"
+if [ "$PYROWAVE_BACKEND" = vulkan ]; then
+    cp "$MOLTENVK_PREFIX/lib/libMoltenVK.dylib" "$APP/Contents/Frameworks/"
+fi
 
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
-echo "Built: $APP"
+echo "Built PyroWave $PYROWAVE_BACKEND client: $APP"

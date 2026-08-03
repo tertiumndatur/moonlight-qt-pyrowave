@@ -1,81 +1,89 @@
 # PyroWave support
 
-This fork adds two independent PyroWave decoders to Moonlight Qt on Apple
-Silicon. Both use the normal Moonlight/Sunshine transport and input path; only
-the video codec and decoder are replaced.
+This fork produces two separate Moonlight clients for Apple Silicon. Both
+consume the same upstream PyroWave 0.4 bitstream and use the same
+Moonlight/Sunshine protocol extension; only the local decoder differs.
 
-| Moonlight option | Decoder | Output path |
+| Build | Moonlight option | Decoder and output path |
 | --- | --- | --- |
-| `PyroWave (experimental)` | Upstream C++/Vulkan PyroWave | Vulkan compute through MoltenVK, followed by CPU YUV readback |
-| `PyroWave Metal v2 (experimental)` | [PyrowaveKit-moon](https://github.com/tertiumndatur/PyrowaveKit-moon) | Native Metal compute into IOSurface-backed CoreVideo buffers with GPU-side synchronization |
+| Metal | `PyroWave Metal (experimental)` | Upstream native Metal decoder; three private `R8Unorm` textures are passed directly to Moonlight's Metal renderer with GPU-side event synchronization |
+| Vulkan | `PyroWave (experimental)` | Upstream Vulkan decoder through MoltenVK, followed by CPU YUV readback into Moonlight's renderer |
 
-The Metal implementation is the recommended option on Apple Silicon. It keeps
-decoded pixels on the GPU, submits frames asynchronously, and exposes its
-packet parsing and GPU timing in Moonlight's performance overlay. The regular
-Vulkan/MoltenVK implementation remains available for comparison and fallback.
+Metal is the recommended Apple Silicon path. It does not use PyrowaveKit, a
+Swift bridge, IOSurface conversion, MoltenVK, or a decoded-frame CPU copy.
 
 The custom Zstd transport experiments are intentionally not included.
 
 ## Requirements
 
-- Apple Silicon Mac running macOS 14 or newer
+- Apple Silicon Mac (the Metal decoder requires Metal family Apple7 or newer)
 - Qt 6.7 or newer
-- Swift 6 toolchain / Xcode command-line tools
-- CMake and MoltenVK
+- Xcode command-line tools
+- CMake
+- MoltenVK only for the Vulkan build
 
-Homebrew can install the non-system dependencies:
+Homebrew can install the dependencies for both variants:
 
 ```sh
 brew install qt cmake molten-vk
 ```
 
-## Build
+## Build the two clients
 
-Clone recursively and run the fork build script:
+Clone recursively and run the script once per backend:
 
 ```sh
 git clone --recursive https://github.com/tertiumndatur/moonlight-qt-pyrowave.git
 cd moonlight-qt-pyrowave
-./scripts/build-pyrowave-client-macos.sh
+
+PYROWAVE_BACKEND=metal ./scripts/build-pyrowave-client-macos.sh
+PYROWAVE_BACKEND=vulkan ./scripts/build-pyrowave-client-macos.sh
 ```
 
-The result is `build-pyrowave-dual/app/Moonlight.app`. The script:
+The results are separate application bundles:
 
-1. applies `patches/moonlight-common-pyrowave.patch` to the checked-out
-   `moonlight-common-c` submodule;
-2. builds the pinned Vulkan PyroWave library and applies the macOS patches;
-3. builds the pinned PyrowaveKit Metal bridge;
-4. builds Moonlight with `CONFIG+=pyrowave CONFIG+=pyrowave_metal`;
-5. embeds both decoder libraries, MoltenVK, and the Metal resource bundle;
-6. ad-hoc signs and verifies the application bundle.
+- `build-pyrowave-metal/app/Moonlight.app`
+- `build-pyrowave-vulkan/app/Moonlight.app`
 
-The dependency repositories and revisions can be overridden for development:
+The Metal bundle contains `libpyrowave-metal.0.4.0.dylib`. The Vulkan bundle
+contains `libpyrowave-shared.0.4.0.dylib` and `libMoltenVK.dylib`. The script
+ad-hoc signs and verifies each completed bundle.
+
+The default backend is `metal`. Dependency locations and revisions can be
+overridden for development, for example:
 
 ```sh
-PYROWAVEKIT_REPOSITORY=/path/to/PyrowaveKit-moon \
-PYROWAVEKIT_COMMIT=HEAD \
+PYROWAVE_BACKEND=metal \
+PYROWAVE_REPOSITORY=/path/to/pyrowave \
+PYROWAVE_COMMIT=HEAD \
+MAKE_JOBS=12 \
 ./scripts/build-pyrowave-client-macos.sh
 ```
 
-## Server protocol
+The default pinned upstream revision is
+`6d7392cf37a0b9541c555e11a4320aaa5d81cfd0`.
 
-A matching Sunshine fork must advertise and negotiate the extension selected
-by the client:
+## Shared server protocol
 
-| Mode | `ServerCodecModeSupport` | SDP bitstream format | RTSP/SDP marker |
-| --- | ---: | ---: | --- |
-| PyroWave Vulkan | `SCM_PYROWAVE` (`0x00800000`) | `3` | `PYROWAVE/90000` / `x-ss-video.pyrowave:1` |
-| PyroWave Metal v2 | `SCM_PYROWAVE_METAL` (`0x01000000`) | `4` | `PYROWAVE-METAL-V2/90000` / `x-ss-video.pyrowave-metal-v2:1` |
-| PyroWave Metal v2 4:4:4 | `SCM_PYROWAVE_METAL_444` (`0x08000000`) | `4` | same Metal v2 marker |
+The server does not select Metal or Vulkan. It advertises one PyroWave codec;
+the selected Moonlight build chooses its own local decoder.
 
-Each complete PyroWave frame is independently decodable. Sunshine must preserve
-the encoded packet boundaries inside the Moonlight RTP frame payload. Native
-Metal 4:4:4 is still experimental; 4:2:0 Metal is the current recommended
-streaming mode.
+| Field | Value |
+| --- | --- |
+| `ServerCodecModeSupport` | `SCM_PYROWAVE` (`0x00800000`) |
+| Moonlight video format | `VIDEO_FORMAT_PYROWAVE` (`0x00010000`) |
+| SDP `bitStreamFormat` | `3` |
+| RTSP marker | `PYROWAVE/90000` |
+| SDP marker | `x-ss-video.pyrowave:1` |
+
+The currently negotiated format is 8-bit YUV 4:2:0. Each compressed PyroWave
+packet is indivisible, so Sunshine must preserve packet boundaries when placing
+data into RTP payloads. Until the server transport records the original length
+of recovered variable-size packets, PyroWave FEC should remain disabled; padded
+recovery payloads are not part of the PyroWave bitstream.
 
 ## Attribution
 
 - Moonlight Qt and moonlight-common-c retain their upstream licenses.
-- [PyroWave](https://github.com/Themaister/pyrowave) and
-  [PyrowaveKit](https://github.com/EthanLipnik/PyrowaveKit) are MIT licensed.
+- [PyroWave](https://github.com/Themaister/pyrowave) is MIT licensed.
 - MoltenVK retains its Apache 2.0 license.

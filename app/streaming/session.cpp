@@ -309,16 +309,16 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                 enableVsync ? "enabled" : "disabled");
 
 #ifdef HAVE_PYROWAVE_METAL
-    if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE_METAL) {
+    if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
         chosenDecoder = new PyroWaveMetalVideoDecoder(testOnly);
         if (chosenDecoder->initialize(&params)) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Native PyrowaveKit Metal video decoder chosen");
+                        "Native PyroWave Metal video decoder chosen");
             return true;
         }
 
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Unable to load native PyrowaveKit Metal decoder");
+                     "Unable to load native PyroWave Metal decoder");
         delete chosenDecoder;
         chosenDecoder = nullptr;
         return false;
@@ -770,34 +770,21 @@ bool Session::initialize(QQuickWindow* qtWindow)
                 "Audio channel mask: %X",
                 CHANNEL_MASK_FROM_AUDIO_CONFIGURATION(m_StreamConfig.audioConfiguration));
 
-    // Start with all codecs and profiles in priority order. PyroWave variants
-    // are only offered when the host explicitly advertises the matching
-    // Sunshine extension. Vulkan PyroWave and PyrowaveKit v2 are incompatible.
+    // The upstream Vulkan and Metal implementations consume the same PyroWave
+    // 0.4 bitstream and therefore use one Sunshine protocol extension.
 #ifdef HAVE_PYROWAVE_METAL
-    if (m_Preferences->enableYUV444 &&
-            (m_Computer->serverCodecModeSupport & SCM_PYROWAVE_METAL_444) &&
-            !m_Preferences->enableHdr &&
-            getDecoderAvailability(testWindow,
-                                   m_Preferences->videoDecoderSelection,
-                                   VIDEO_FORMAT_PYROWAVE_METAL_444,
-                                   m_StreamConfig.width,
-                                   m_StreamConfig.height,
-                                   m_StreamConfig.fps) != DecoderAvailability::None) {
-        m_SupportedVideoFormats.append(VIDEO_FORMAT_PYROWAVE_METAL_444);
-    }
-    if ((m_Computer->serverCodecModeSupport & SCM_PYROWAVE_METAL) &&
+    if ((m_Computer->serverCodecModeSupport & SCM_PYROWAVE) &&
             !m_Preferences->enableHdr &&
             !m_Preferences->enableYUV444 &&
             getDecoderAvailability(testWindow,
                                    m_Preferences->videoDecoderSelection,
-                                   VIDEO_FORMAT_PYROWAVE_METAL,
+                                   VIDEO_FORMAT_PYROWAVE,
                                    m_StreamConfig.width,
                                    m_StreamConfig.height,
                                    m_StreamConfig.fps) != DecoderAvailability::None) {
-        m_SupportedVideoFormats.append(VIDEO_FORMAT_PYROWAVE_METAL);
+        m_SupportedVideoFormats.append(VIDEO_FORMAT_PYROWAVE);
     }
-#endif
-#ifdef HAVE_PYROWAVE
+#elif defined(HAVE_PYROWAVE)
     if ((m_Computer->serverCodecModeSupport & SCM_PYROWAVE) &&
             !m_Preferences->enableHdr &&
             !m_Preferences->enableYUV444 &&
@@ -942,16 +929,16 @@ bool Session::initialize(QQuickWindow* qtWindow)
         // straight to H.264 if the user asked for AV1 and the host doesn't support it.
         m_SupportedVideoFormats.removeByMask(~(VIDEO_FORMAT_MASK_AV1 | VIDEO_FORMAT_MASK_H265));
         break;
-#ifdef HAVE_PYROWAVE
     case StreamingPreferences::VCC_FORCE_PYROWAVE:
+#ifdef HAVE_PYROWAVE
         m_SupportedVideoFormats.removeByMask(~VIDEO_FORMAT_MASK_PYROWAVE);
-        break;
 #endif
-#ifdef HAVE_PYROWAVE_METAL
+        break;
     case StreamingPreferences::VCC_FORCE_PYROWAVE_METAL:
-        m_SupportedVideoFormats.removeByMask(~VIDEO_FORMAT_MASK_PYROWAVE_METAL);
-        break;
+#ifdef HAVE_PYROWAVE_METAL
+        m_SupportedVideoFormats.removeByMask(~VIDEO_FORMAT_MASK_PYROWAVE);
 #endif
+        break;
     }
 
     // NB: Since deprioritization puts codecs in reverse order (at the bottom of the list),
@@ -1093,24 +1080,18 @@ bool Session::validateLaunch(SDL_Window* testWindow)
 
 #ifdef HAVE_PYROWAVE_METAL
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE_METAL) {
-        const int requiredServerMode = m_Preferences->enableYUV444 ?
-            SCM_PYROWAVE_METAL_444 : SCM_PYROWAVE_METAL;
-        const int requiredVideoFormat = m_Preferences->enableYUV444 ?
-            VIDEO_FORMAT_PYROWAVE_METAL_444 : VIDEO_FORMAT_PYROWAVE_METAL;
-        if (!(m_Computer->serverCodecModeSupport & requiredServerMode)) {
-            emitLaunchWarning(m_Preferences->enableYUV444 ?
-                tr("Your host software doesn't advertise PyroWave Metal v2 4:4:4 support.") :
-                tr("Your host software doesn't advertise PyroWave Metal v2 support."));
-            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE_METAL);
+        if (!(m_Computer->serverCodecModeSupport & SCM_PYROWAVE)) {
+            emitLaunchWarning(tr("Your host software doesn't advertise PyroWave support."));
+            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
         else if (getDecoderAvailability(testWindow,
                                         m_Preferences->videoDecoderSelection,
-                                        requiredVideoFormat,
+                                        VIDEO_FORMAT_PYROWAVE,
                                         m_StreamConfig.width,
                                         m_StreamConfig.height,
                                         m_StreamConfig.fps) == DecoderAvailability::None) {
-            emitLaunchWarning(tr("The native PyrowaveKit Metal decoder could not be initialized."));
-            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE_METAL);
+            emitLaunchWarning(tr("The native PyroWave Metal decoder could not be initialized."));
+            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
     }
 #endif

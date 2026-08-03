@@ -5,9 +5,7 @@
 **/.vs/
 .vscode/
 build/
-build-pyrowave/
-build-pyrowave-metal/
-build-pyrowave-dual/
+build-pyrowave*/
 metal-bridge/.build/
 .deps/
 /Moonlight-pyrowave*.app/

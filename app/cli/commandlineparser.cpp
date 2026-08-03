@@ -314,7 +314,7 @@ StreamCommandLineParser::StreamCommandLineParser()
         {"PyroWave", StreamingPreferences::VCC_FORCE_PYROWAVE},
 #endif
 #ifdef HAVE_PYROWAVE_METAL
-        {"PyroWave Metal v2", StreamingPreferences::VCC_FORCE_PYROWAVE_METAL},
+        {"PyroWave Metal", StreamingPreferences::VCC_FORCE_PYROWAVE_METAL},
 #endif
     };
     m_VideoDecoderMap = {

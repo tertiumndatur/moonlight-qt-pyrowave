@@ -174,6 +174,24 @@ void StreamingPreferences::reload()
     else {
         videoCodecConfig = VCC_AUTO;
     }
+
+    // The Metal and Vulkan application bundles share the same preference
+    // domain. Preserve the user's PyroWave choice when switching between them.
+#if defined(HAVE_PYROWAVE_METAL) && !defined(HAVE_PYROWAVE)
+    if (videoCodecConfig == VCC_FORCE_PYROWAVE) {
+        videoCodecConfig = VCC_FORCE_PYROWAVE_METAL;
+    }
+#elif defined(HAVE_PYROWAVE) && !defined(HAVE_PYROWAVE_METAL)
+    if (videoCodecConfig == VCC_FORCE_PYROWAVE_METAL) {
+        videoCodecConfig = VCC_FORCE_PYROWAVE;
+    }
+#elif !defined(HAVE_PYROWAVE) && !defined(HAVE_PYROWAVE_METAL)
+    if (videoCodecConfig == VCC_FORCE_PYROWAVE ||
+            videoCodecConfig == VCC_FORCE_PYROWAVE_METAL) {
+        videoCodecConfig = VCC_AUTO;
+    }
+#endif
+
     videoDecoderSelection = static_cast<VideoDecoderSelection>(settings.value(SER_VIDEODEC,
                                                   static_cast<int>(VideoDecoderSelection::VDS_AUTO)).toInt());
     rendererSelection = static_cast<RendererSelection>(settings.value(SER_RENDERER,
