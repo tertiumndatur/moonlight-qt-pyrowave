@@ -74,6 +74,7 @@ public:
             {SCM_AV1_HIGH10_444, VIDEO_FORMAT_AV1_HIGH10_444},
 #if defined(HAVE_PYROWAVE) || defined(HAVE_PYROWAVE_METAL)
             {SCM_PYROWAVE, VIDEO_FORMAT_PYROWAVE},
+            {SCM_PYROWAVE_444, VIDEO_FORMAT_PYROWAVE_444},
 #endif
         };
 

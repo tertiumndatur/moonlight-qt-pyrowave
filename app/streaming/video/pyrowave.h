@@ -41,6 +41,7 @@ private:
     AVFrame* m_Frame;
     int m_Width;
     int m_Height;
+    bool m_IsYUV444;
     bool m_TestOnly;
     PyroWaveStats m_Stats;
 };

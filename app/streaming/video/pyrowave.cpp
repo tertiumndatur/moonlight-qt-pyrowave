@@ -97,6 +97,7 @@ PyroWaveVideoDecoder::PyroWaveVideoDecoder(bool testOnly)
       m_Frame(nullptr),
       m_Width(0),
       m_Height(0),
+      m_IsYUV444(false),
       m_TestOnly(testOnly),
       m_Stats("PyroWave Vulkan/MoltenVK")
 {
@@ -176,7 +177,9 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
 
     m_Stats = PyroWaveStats("PyroWave Vulkan/MoltenVK");
 
-    if ((params->width & 1) || (params->height & 1)) {
+    m_IsYUV444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
+
+    if (!m_IsYUV444 && ((params->width & 1) || (params->height & 1))) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "PyroWave YUV420 requires even dimensions: %dx%d",
                      params->width,
@@ -211,7 +214,9 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
     decoderInfo.device = m_Device;
     decoderInfo.width = params->width;
     decoderInfo.height = params->height;
-    decoderInfo.chroma = PYROWAVE_CHROMA_SUBSAMPLING_420;
+    decoderInfo.chroma = m_IsYUV444 ?
+                             PYROWAVE_CHROMA_SUBSAMPLING_444 :
+                             PYROWAVE_CHROMA_SUBSAMPLING_420;
     decoderInfo.fragment_path = qEnvironmentVariableIntValue("MOONLIGHT_PYROWAVE_FRAGMENT_PATH") != 0;
 
     result = m_Api.decoderCreate(&decoderInfo, &m_Decoder);
@@ -234,7 +239,7 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
         return false;
     }
 
-    m_Frame->format = AV_PIX_FMT_YUV420P;
+    m_Frame->format = m_IsYUV444 ? AV_PIX_FMT_YUV444P : AV_PIX_FMT_YUV420P;
     m_Frame->width = m_Width;
     m_Frame->height = m_Height;
     m_Frame->colorspace = AVCOL_SPC_BT709;
@@ -256,8 +261,9 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "PyroWave %u.%u.%u decoder initialized for %dx%d YUV420 using %s",
-                major, minor, patch, m_Width, m_Height, m_Renderer->getRendererName());
+                "PyroWave %u.%u.%u decoder initialized for %dx%d YUV 4:%s using %s",
+                major, minor, patch, m_Width, m_Height,
+                m_IsYUV444 ? "4:4" : "2:0", m_Renderer->getRendererName());
     return true;
 }
 
@@ -372,11 +378,14 @@ int PyroWaveVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     output.row_stride_in_bytes[1] = static_cast<std::size_t>(m_Frame->linesize[1]);
     output.row_stride_in_bytes[2] = static_cast<std::size_t>(m_Frame->linesize[2]);
     output.plane_size_in_bytes[0] = output.row_stride_in_bytes[0] * static_cast<std::size_t>(m_Height);
-    output.plane_size_in_bytes[1] = output.row_stride_in_bytes[1] * static_cast<std::size_t>(m_Height / 2);
-    output.plane_size_in_bytes[2] = output.row_stride_in_bytes[2] * static_cast<std::size_t>(m_Height / 2);
+    const std::size_t chromaHeight = static_cast<std::size_t>(m_IsYUV444 ? m_Height : m_Height / 2);
+    output.plane_size_in_bytes[1] = output.row_stride_in_bytes[1] * chromaHeight;
+    output.plane_size_in_bytes[2] = output.row_stride_in_bytes[2] * chromaHeight;
     output.width = m_Width;
     output.height = m_Height;
-    output.format = PYROWAVE_CPU_BUFFER_FORMAT_YUV420P;
+    output.format = m_IsYUV444 ?
+                        PYROWAVE_CPU_BUFFER_FORMAT_YUV444P :
+                        PYROWAVE_CPU_BUFFER_FORMAT_YUV420P;
 
     const pyrowave_result result = m_Api.decoderDecodeCpuBufferSynchronous(m_Decoder, &output);
     m_Api.decoderClear(m_Decoder);

@@ -65,22 +65,26 @@ The default pinned upstream revision is
 
 ## Shared server protocol
 
-The server does not select Metal or Vulkan. It advertises one PyroWave codec;
-the selected Moonlight build chooses its own local decoder.
+The server does not select Metal or Vulkan. It advertises PyroWave chroma
+capabilities; the selected Moonlight build chooses its own local decoder.
 
 | Field | Value |
 | --- | --- |
-| `ServerCodecModeSupport` | `SCM_PYROWAVE` (`0x00800000`) |
-| Moonlight video format | `VIDEO_FORMAT_PYROWAVE` (`0x00010000`) |
+| `ServerCodecModeSupport` | `SCM_PYROWAVE` (`0x00800000`) for 4:2:0; `SCM_PYROWAVE_444` (`0x02000000`) for 4:4:4 |
+| Moonlight video format | `VIDEO_FORMAT_PYROWAVE` (`0x00010000`) for 4:2:0; `VIDEO_FORMAT_PYROWAVE_444` (`0x00020000`) for 4:4:4 |
 | SDP `bitStreamFormat` | `3` |
 | RTSP marker | `PYROWAVE/90000` |
 | SDP marker | `x-ss-video.pyrowave:1` |
 
-The currently negotiated format is 8-bit YUV 4:2:0. Each compressed PyroWave
-packet is indivisible, so Sunshine must preserve packet boundaries when placing
-data into RTP payloads. Until the server transport records the original length
-of recovered variable-size packets, PyroWave FEC should remain disabled; padded
-recovery payloads are not part of the PyroWave bitstream.
+Both modes are 8-bit SDR. Enable Moonlight's `YUV 4:4:4` option to request the
+full-chroma format. The separate capability bit prevents a new client from
+requesting 4:4:4 from an older, 4:2:0-only Sunshine build.
+
+Each compressed PyroWave packet is indivisible, so Sunshine must preserve
+packet boundaries when placing data into RTP payloads. Until the server
+transport records the original length of recovered variable-size packets,
+PyroWave FEC should remain disabled; padded recovery payloads are not part of
+the PyroWave bitstream.
 
 ## Attribution
 
