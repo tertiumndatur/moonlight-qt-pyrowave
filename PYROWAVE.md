@@ -6,7 +6,7 @@ Moonlight/Sunshine protocol extension; only the local decoder differs.
 
 | Build | Moonlight option | Decoder and output path |
 | --- | --- | --- |
-| Metal | `PyroWave Metal (experimental)` | Upstream native Metal decoder; three private `R8Unorm` textures are passed directly to Moonlight's Metal renderer with GPU-side event synchronization |
+| Metal | `PyroWave Metal (experimental)` | Upstream native Metal decoder; three private `R8Unorm` (SDR) or `R16Unorm` (HDR10) textures are passed directly to Moonlight's Metal renderer with GPU-side event synchronization |
 | Vulkan | `PyroWave (experimental)` | Upstream Vulkan decoder through MoltenVK, followed by CPU YUV readback into Moonlight's renderer |
 
 Metal is the recommended Apple Silicon path. It does not use PyrowaveKit, a
@@ -76,9 +76,19 @@ capabilities; the selected Moonlight build chooses its own local decoder.
 | RTSP marker | `PYROWAVE/90000` |
 | SDP marker | `x-ss-video.pyrowave:1` |
 
-Both modes are 8-bit SDR. Enable Moonlight's `YUV 4:4:4` option to request the
-full-chroma format. The separate capability bit prevents a new client from
-requesting 4:4:4 from an older, 4:2:0-only Sunshine build.
+HDR10 uses two additional capability and video-format pairs:
+
+| Chroma | Server capability | Moonlight video format |
+| --- | --- | --- |
+| 4:2:0 10-bit | `SCM_PYROWAVE_MAIN10` (`0x04000000`) | `VIDEO_FORMAT_PYROWAVE_MAIN10` (`0x00040000`) |
+| 4:4:4 10-bit | `SCM_PYROWAVE_MAIN10_444` (`0x08000000`) | `VIDEO_FORMAT_PYROWAVE_MAIN10_444` (`0x00080000`) |
+
+Enable Moonlight's `HDR` option to request 10-bit BT.2020/PQ and its `YUV
+4:4:4` option to request full chroma. The native Metal decoder writes normalized
+10-bit samples into `R16Unorm` planes, and Moonlight's Metal renderer presents
+them through a 10-bit HDR `CAMetalLayer` with the HDR10 mastering metadata sent
+by Sunshine. The explicit capability bits prevent HDR or 4:4:4 from being
+requested from an older Sunshine build.
 
 Each compressed PyroWave packet is indivisible, so Sunshine must preserve
 packet boundaries when placing data into RTP payloads. Until the server

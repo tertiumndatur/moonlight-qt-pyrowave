@@ -75,6 +75,7 @@ PyroWaveMetalVideoDecoder::PyroWaveMetalVideoDecoder(bool testOnly)
       m_Height(0),
       m_TestOnly(testOnly),
       m_IsYUV444(false),
+      m_IsHdr10(false),
       m_Stats("PyroWave Metal")
 {
 }
@@ -140,9 +141,10 @@ bool PyroWaveMetalVideoDecoder::initialize(PDECODER_PARAMETERS params)
     }
 
     m_IsYUV444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
-    m_Stats = PyroWaveStats(m_IsYUV444 ?
-        "PyroWave Metal 4:4:4" :
-        "PyroWave Metal 4:2:0");
+    m_IsHdr10 = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
+    m_Stats = PyroWaveStats(m_IsHdr10 ?
+        (m_IsYUV444 ? "PyroWave Metal HDR10 4:4:4" : "PyroWave Metal HDR10 4:2:0") :
+        (m_IsYUV444 ? "PyroWave Metal SDR 4:4:4" : "PyroWave Metal SDR 4:2:0"));
 
     if (!m_IsYUV444 && ((params->width & 1) || (params->height & 1))) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -236,12 +238,13 @@ bool PyroWaveMetalVideoDecoder::initialize(PDECODER_PARAMETERS params)
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Native PyroWave Metal %u.%u.%u decoder initialized for %dx%d YUV 4:%s using %s",
+                "Native PyroWave Metal %u.%u.%u decoder initialized for %dx%d %s YUV 4:%s using %s",
                 major,
                 minor,
                 patch,
                 m_Width,
                 m_Height,
+                m_IsHdr10 ? "10-bit HDR10" : "8-bit SDR",
                 m_IsYUV444 ? "4:4" : "2:0",
                 m_Renderer->getRendererName());
     return true;
@@ -295,7 +298,7 @@ bool PyroWaveMetalVideoDecoder::isAlwaysFullScreen()
 
 bool PyroWaveMetalVideoDecoder::isHdrSupported()
 {
-    return false;
+    return true;
 }
 
 int PyroWaveMetalVideoDecoder::getDecoderCapabilities()
@@ -305,12 +308,12 @@ int PyroWaveMetalVideoDecoder::getDecoderCapabilities()
 
 int PyroWaveMetalVideoDecoder::getDecoderColorspace()
 {
-    return COLORSPACE_REC_709;
+    return m_IsHdr10 ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
 }
 
 int PyroWaveMetalVideoDecoder::getDecoderColorRange()
 {
-    return COLOR_RANGE_FULL;
+    return m_IsHdr10 ? COLOR_RANGE_LIMITED : COLOR_RANGE_FULL;
 }
 
 QSize PyroWaveMetalVideoDecoder::getDecoderMaxResolution()
@@ -366,7 +369,7 @@ int PyroWaveMetalVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
             const int planeWidth = chromaPlane && !m_IsYUV444 ? m_Width / 2 : m_Width;
             const int planeHeight = chromaPlane && !m_IsYUV444 ? m_Height / 2 : m_Height;
             auto descriptor = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                texture2DDescriptorWithPixelFormat:m_IsHdr10 ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm
                                              width:planeWidth
                                             height:planeHeight
                                          mipmapped:NO];
@@ -429,13 +432,15 @@ int PyroWaveMetalVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
             return DR_NEED_IDR;
         }
 
-        frame->format = m_IsYUV444 ? AV_PIX_FMT_YUV444P : AV_PIX_FMT_YUV420P;
+        frame->format = m_IsHdr10 ?
+            (m_IsYUV444 ? AV_PIX_FMT_YUV444P10 : AV_PIX_FMT_YUV420P10) :
+            (m_IsYUV444 ? AV_PIX_FMT_YUV444P : AV_PIX_FMT_YUV420P);
         frame->width = m_Width;
         frame->height = m_Height;
-        frame->colorspace = AVCOL_SPC_BT709;
-        frame->color_primaries = AVCOL_PRI_BT709;
-        frame->color_trc = AVCOL_TRC_IEC61966_2_1;
-        frame->color_range = AVCOL_RANGE_JPEG;
+        frame->colorspace = m_IsHdr10 ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+        frame->color_primaries = m_IsHdr10 ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+        frame->color_trc = m_IsHdr10 ? AVCOL_TRC_SMPTE2084 : AVCOL_TRC_IEC61966_2_1;
+        frame->color_range = m_IsHdr10 ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
         frame->pts = du->rtpTimestamp;
 
         void* opaqueTextures[3] = {
@@ -479,8 +484,11 @@ void PyroWaveMetalVideoDecoder::renderFrameOnMainThread()
 {
 }
 
-void PyroWaveMetalVideoDecoder::setHdrMode(bool)
+void PyroWaveMetalVideoDecoder::setHdrMode(bool enabled)
 {
+    if (m_Renderer) {
+        m_Renderer->setHdrMode(enabled);
+    }
 }
 
 bool PyroWaveMetalVideoDecoder::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)

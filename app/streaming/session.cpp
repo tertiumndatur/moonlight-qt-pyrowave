@@ -53,6 +53,28 @@
 
 #define CONN_TEST_SERVER "qt.conntest.moonlight-stream.org"
 
+#if defined(HAVE_PYROWAVE) || defined(HAVE_PYROWAVE_METAL)
+static int getPyroWaveVideoFormat(bool hdr, bool yuv444)
+{
+    if (hdr) {
+        return yuv444 ? VIDEO_FORMAT_PYROWAVE_MAIN10_444 : VIDEO_FORMAT_PYROWAVE_MAIN10;
+    }
+    else {
+        return yuv444 ? VIDEO_FORMAT_PYROWAVE_444 : VIDEO_FORMAT_PYROWAVE;
+    }
+}
+
+static int getPyroWaveServerCodecMode(bool hdr, bool yuv444)
+{
+    if (hdr) {
+        return yuv444 ? SCM_PYROWAVE_MAIN10_444 : SCM_PYROWAVE_MAIN10;
+    }
+    else {
+        return yuv444 ? SCM_PYROWAVE_444 : SCM_PYROWAVE;
+    }
+}
+#endif
+
 CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clStageStarting,
     nullptr,
@@ -774,12 +796,11 @@ bool Session::initialize(QQuickWindow* qtWindow)
     // 0.4 bitstream. Chroma mode is negotiated as a distinct format so an old
     // 4:2:0-only Sunshine build cannot be mistaken for a 4:4:4-capable host.
 #ifdef HAVE_PYROWAVE_METAL
-    const int pyrowaveMetalFormat = m_Preferences->enableYUV444 ?
-                                        VIDEO_FORMAT_PYROWAVE_444 : VIDEO_FORMAT_PYROWAVE;
-    const int pyrowaveMetalScm = m_Preferences->enableYUV444 ?
-                                     SCM_PYROWAVE_444 : SCM_PYROWAVE;
+    const int pyrowaveMetalFormat = getPyroWaveVideoFormat(m_Preferences->enableHdr,
+                                                           m_Preferences->enableYUV444);
+    const int pyrowaveMetalScm = getPyroWaveServerCodecMode(m_Preferences->enableHdr,
+                                                            m_Preferences->enableYUV444);
     if ((m_Computer->serverCodecModeSupport & pyrowaveMetalScm) &&
-            !m_Preferences->enableHdr &&
             getDecoderAvailability(testWindow,
                                    m_Preferences->videoDecoderSelection,
                                    pyrowaveMetalFormat,
@@ -1069,10 +1090,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
 
 #ifdef HAVE_PYROWAVE
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE) {
-        const int pyrowaveFormat = m_Preferences->enableYUV444 ?
-                                       VIDEO_FORMAT_PYROWAVE_444 : VIDEO_FORMAT_PYROWAVE;
-        const int pyrowaveScm = m_Preferences->enableYUV444 ?
-                                    SCM_PYROWAVE_444 : SCM_PYROWAVE;
+        const int pyrowaveFormat = getPyroWaveVideoFormat(false, m_Preferences->enableYUV444);
+        const int pyrowaveScm = getPyroWaveServerCodecMode(false, m_Preferences->enableYUV444);
         if (!(m_Computer->serverCodecModeSupport & pyrowaveScm)) {
             emitLaunchWarning(m_Preferences->enableYUV444 ?
                                   tr("Your host software doesn't advertise PyroWave YUV 4:4:4 support.") :
@@ -1093,14 +1112,18 @@ bool Session::validateLaunch(SDL_Window* testWindow)
 
 #ifdef HAVE_PYROWAVE_METAL
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE_METAL) {
-        const int pyrowaveFormat = m_Preferences->enableYUV444 ?
-                                       VIDEO_FORMAT_PYROWAVE_444 : VIDEO_FORMAT_PYROWAVE;
-        const int pyrowaveScm = m_Preferences->enableYUV444 ?
-                                    SCM_PYROWAVE_444 : SCM_PYROWAVE;
+        const int pyrowaveFormat = getPyroWaveVideoFormat(m_Preferences->enableHdr,
+                                                          m_Preferences->enableYUV444);
+        const int pyrowaveScm = getPyroWaveServerCodecMode(m_Preferences->enableHdr,
+                                                           m_Preferences->enableYUV444);
         if (!(m_Computer->serverCodecModeSupport & pyrowaveScm)) {
-            emitLaunchWarning(m_Preferences->enableYUV444 ?
-                                  tr("Your host software doesn't advertise PyroWave YUV 4:4:4 support.") :
-                                  tr("Your host software doesn't advertise PyroWave support."));
+            emitLaunchWarning(m_Preferences->enableHdr ?
+                                  (m_Preferences->enableYUV444 ?
+                                       tr("Your host software doesn't advertise PyroWave HDR10 YUV 4:4:4 support.") :
+                                       tr("Your host software doesn't advertise PyroWave HDR10 support.")) :
+                                  (m_Preferences->enableYUV444 ?
+                                       tr("Your host software doesn't advertise PyroWave YUV 4:4:4 support.") :
+                                       tr("Your host software doesn't advertise PyroWave support.")));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
         else if (getDecoderAvailability(testWindow,

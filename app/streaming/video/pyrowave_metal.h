@@ -44,5 +44,6 @@ private:
     int m_Height;
     bool m_TestOnly;
     bool m_IsYUV444;
+    bool m_IsHdr10;
     PyroWaveStats m_Stats;
 };
